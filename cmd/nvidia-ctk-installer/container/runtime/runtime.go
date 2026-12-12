@@ -199,6 +199,9 @@ func (opts *Options) Validate(logger logger.Interface, c *cli.Command, runtime s
 		}
 		if opts.RestartMode == runtimeSpecificDefault {
 			opts.RestartMode = crio.DefaultRestartMode
+			logger.Infof("Using the default restart mode for cri-o: restart-mode=%v", opts.RestartMode)
+		} else {
+			logger.Infof("Using the restart mode for cri-o from --restart-mode or RUNTIME_RESTART_MODE: restart-mode=%v", opts.RestartMode)
 		}
 	case docker.Name:
 		if opts.TopLevelConfigPath == runtimeSpecificDefault {
