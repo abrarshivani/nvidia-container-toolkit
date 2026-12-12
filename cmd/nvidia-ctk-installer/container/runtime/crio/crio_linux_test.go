@@ -18,6 +18,7 @@
 package crio
 
 import (
+	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -31,8 +32,8 @@ import (
 	"github.com/NVIDIA/nvidia-container-toolkit/cmd/nvidia-ctk-installer/container"
 )
 
-// The mock must write on accept like the cri-o gRPC server does: the PID
-// lookup reads the peer credentials from that first write.
+// Like cri-o's cmux listener, the mock writes nothing until it has read an
+// HTTP/2 client preface; the PID lookup reads the peer credentials from its reply.
 func startMockCrioServer(t *testing.T) string {
 	t.Helper()
 
@@ -49,10 +50,14 @@ func startMockCrioServer(t *testing.T) string {
 			}
 			go func(conn net.Conn) {
 				defer conn.Close()
-				_, _ = conn.Write([]byte("\x00\x00\x00\x04\x00\x00\x00\x00\x00"))
 				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-				buf := make([]byte, 64)
-				_, _ = conn.Read(buf)
+				http2ClientPreface := "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+				receivedPreface := make([]byte, len(http2ClientPreface))
+				if _, err := io.ReadFull(conn, receivedPreface); err != nil || string(receivedPreface) != http2ClientPreface {
+					return
+				}
+				_, _ = conn.Write([]byte("\x00\x00\x00\x04\x00\x00\x00\x00\x00"))
+				_, _ = conn.Read(make([]byte, 64))
 			}(conn)
 		}
 	}()

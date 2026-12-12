@@ -30,8 +30,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The mock must write on accept like the containerd and cri-o gRPC servers do:
-// the PID lookup reads the peer credentials from that first write.
+// The mock writes on accept like containerd's gRPC server does: the PID lookup
+// reads the peer credentials from that first write.
 func startMockServer(t *testing.T) string {
 	t.Helper()
 
@@ -79,6 +79,39 @@ func TestGetDaemonPidNeverZero(t *testing.T) {
 	}
 }
 
+// TestGetDaemonPidFromServerThatReadsFirst is a regression test for cri-o,
+// whose cmux listener writes nothing until it has read the client's HTTP/2
+// preface and SETTINGS frame; the lookup used to block on its read forever.
+func TestGetDaemonPidFromServerThatReadsFirst(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "reads-first.sock")
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+				clientStart := make([]byte, len(socketMessageToGetPID))
+				if _, err := io.ReadFull(conn, clientStart); err != nil || string(clientStart) != socketMessageToGetPID {
+					return
+				}
+				_, _ = conn.Write([]byte("\x00\x00\x00\x04\x00\x00\x00\x00\x00"))
+				_, _ = conn.Read(make([]byte, 64))
+			}(conn)
+		}
+	}()
+
+	pid, err := getDaemonPid(socket)
+	require.NoError(t, err)
+	require.Equal(t, os.Getpid(), pid)
+}
+
 func TestGetDaemonPidErrors(t *testing.T) {
 	testCases := map[string]struct {
 		socket        func(t *testing.T) string
@@ -110,6 +143,25 @@ func TestGetDaemonPidErrors(t *testing.T) {
 				return socket
 			},
 			expectedError: "unable to ReadMsgUnix",
+		},
+		"server never writes": {
+			socket: func(t *testing.T) string {
+				socket := filepath.Join(t.TempDir(), "silent.sock")
+				listener, err := net.Listen("unix", socket)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = listener.Close() })
+				go func() {
+					for {
+						conn, err := listener.Accept()
+						if err != nil {
+							return
+						}
+						t.Cleanup(func() { _ = conn.Close() })
+					}
+				}()
+				return socket
+			},
+			expectedError: "i/o timeout",
 		},
 	}
 

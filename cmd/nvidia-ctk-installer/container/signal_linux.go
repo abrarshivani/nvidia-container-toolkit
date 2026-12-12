@@ -29,7 +29,12 @@ const (
 	reloadBackoff     = 5 * time.Second
 	maxReloadAttempts = 6
 
-	socketMessageToGetPID = ""
+	// cri-o serves its socket through cmux, which writes nothing until it has
+	// read an HTTP/2 client preface and SETTINGS frame. A gRPC server that
+	// writes on accept, like containerd, treats these as a normal client start.
+	socketMessageToGetPID = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+
+	peerCredentialsReadTimeout = 5 * time.Second
 )
 
 // SignalDaemon needs the daemon to be in the caller's PID namespace (hostPID
@@ -115,6 +120,9 @@ func getDaemonPid(socket string) (int, error) {
 		return 0, fmt.Errorf("unable to WriteMsgUnix on socket fd: %w", err)
 	}
 
+	if err := conn.SetReadDeadline(time.Now().Add(peerCredentialsReadTimeout)); err != nil {
+		return 0, fmt.Errorf("unable to set a read deadline on socket fd: %w", err)
+	}
 	oob := make([]byte, 1024)
 	_, oobn, _, _, err := conn.(*net.UnixConn).ReadMsgUnix(nil, oob)
 	if err != nil {
