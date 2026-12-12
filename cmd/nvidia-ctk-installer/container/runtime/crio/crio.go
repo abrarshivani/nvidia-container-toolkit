@@ -210,7 +210,9 @@ func cleanupConfig(o *container.Options) error {
 
 // RestartCrio restarts crio depending on the value of restartModeFlag
 func RestartCrio(o *container.Options) error {
-	return o.Restart("crio", func(string) error { return fmt.Errorf("supporting crio via signal is unsupported") })
+	return o.Restart("crio", func(socket string) error {
+		return container.SignalDaemon("crio", socket)
+	})
 }
 
 func GetLowlevelRuntimePaths(o *container.Options) ([]string, error) {

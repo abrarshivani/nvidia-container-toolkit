@@ -15,31 +15,35 @@
 # limitations under the License.
 **/
 
-package containerd
+package crio
 
 import (
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/NVIDIA/nvidia-container-toolkit/cmd/nvidia-ctk-installer/container"
 )
 
-// startMockServer listens on a unix socket and, like containerd's gRPC
-// server, writes data immediately on accept.
-func startMockServer(t *testing.T) string {
+// The mock must write on accept like the cri-o gRPC server does: the PID
+// lookup reads the peer credentials from that first write.
+func startMockCrioServer(t *testing.T) string {
 	t.Helper()
 
-	socket := filepath.Join(t.TempDir(), "mock.sock")
-	l, err := net.Listen("unix", socket)
+	socket := filepath.Join(t.TempDir(), "crio.sock")
+	listener, err := net.Listen("unix", socket)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() { _ = listener.Close() })
 
 	go func() {
 		for {
-			conn, err := l.Accept()
+			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
@@ -56,22 +60,23 @@ func startMockServer(t *testing.T) string {
 	return socket
 }
 
-func TestGetContainerdPid(t *testing.T) {
-	socket := startMockServer(t)
+func TestRestartCrioWithSignalSendsSIGHUP(t *testing.T) {
+	socket := startMockCrioServer(t)
 
-	pid, err := getContainerdPid(socket)
+	receivedSignals := make(chan os.Signal, 1)
+	signal.Notify(receivedSignals, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(receivedSignals) })
+
+	err := RestartCrio(&container.Options{
+		RestartMode: "signal",
+		Socket:      socket,
+	})
 	require.NoError(t, err)
-	require.Equal(t, os.Getpid(), pid)
-}
 
-// TestGetContainerdPidNeverZero is a regression test for resolving pid 0 from
-// data the server queued before SO_PASSCRED was enabled.
-func TestGetContainerdPidNeverZero(t *testing.T) {
-	socket := startMockServer(t)
-
-	for i := range 200 {
-		pid, err := getContainerdPid(socket)
-		require.NoError(t, err, "attempt %d", i)
-		require.Equal(t, os.Getpid(), pid, "attempt %d", i)
+	select {
+	case receivedSignal := <-receivedSignals:
+		require.Equal(t, syscall.SIGHUP, receivedSignal)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for SIGHUP")
 	}
 }

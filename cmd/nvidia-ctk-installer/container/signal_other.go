@@ -16,13 +16,14 @@
 # limitations under the License.
 **/
 
-package containerd
+package container
 
 import (
 	"errors"
 )
 
-// SignalContainerd is unsupported on non-linux platforms.
-func SignalContainerd(socket string) error {
-	return errors.New("SignalContainerd is unsupported on non-linux platforms")
+// SignalDaemon cannot work off Linux: it reads the daemon's PID from unix
+// socket peer credentials, which only Linux provides.
+func SignalDaemon(_ string, _ string) error {
+	return errors.New("SignalDaemon is unsupported on non-linux platforms")
 }

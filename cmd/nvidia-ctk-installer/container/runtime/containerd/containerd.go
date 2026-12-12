@@ -137,7 +137,9 @@ func Cleanup(c *cli.Command, o *container.Options, co *Options) error {
 
 // RestartContainerd restarts containerd depending on the value of restartModeFlag
 func RestartContainerd(o *container.Options) error {
-	return o.Restart("containerd", SignalContainerd)
+	return o.Restart("containerd", func(socket string) error {
+		return container.SignalDaemon("containerd", socket)
+	})
 }
 
 // containerAnnotationsFromCDIPrefixes returns the container annotations to set for the given CDI prefixes.
